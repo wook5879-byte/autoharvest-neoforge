@@ -6,6 +6,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.Renderable;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
@@ -77,11 +78,9 @@ public class HarvestConfigScreen extends Screen {
         }).bounds(toolsX, btnY, toolsW, 20).build());
         btnY += step;
 
-        addRenderableWidget(Button.builder(Component.literal("Hold: " + cfg.holdKeyMode.name()), b -> {
-            cfg.holdKeyMode = cfg.holdKeyMode == HarvestConfig.HoldKeyMode.JUMP
-                    ? HarvestConfig.HoldKeyMode.ATTACK
-                    : HarvestConfig.HoldKeyMode.JUMP;
-            b.setMessage(Component.literal("Hold: " + cfg.holdKeyMode.name()));
+        addRenderableWidget(Button.builder(Component.literal("Spam: " + cfg.clickIntervalTicks + "t"), b -> {
+            cfg.clickIntervalTicks = cfg.clickIntervalTicks >= 6 ? 1 : cfg.clickIntervalTicks + 1;
+            b.setMessage(Component.literal("Spam: " + cfg.clickIntervalTicks + "t"));
             ConfigManager.save();
         }).bounds(toolsX, btnY, toolsW, 20).build());
         btnY += step;
@@ -90,7 +89,6 @@ public class HarvestConfigScreen extends Screen {
             HarvestController.getInstance().setEnabled(Minecraft.getInstance(), !cfg.enabled);
             b.setMessage(Component.literal(cfg.enabled ? "Auto: ON" : "Auto: OFF"));
         }).bounds(toolsX, btnY, toolsW, 20).build());
-        btnY += step;
 
         addRenderableWidget(Button.builder(Component.literal("Close"), b -> onClose()).bounds(toolsX, panelY + listH - 20, toolsW, 20).build());
 
@@ -184,6 +182,9 @@ public class HarvestConfigScreen extends Screen {
 
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+        // 바닐라/모드팩의 배경 블러(super.render)를 피하기 위해 직접 그립니다.
+        graphics.fill(0, 0, this.width, this.height, 0x7A0B0E14);
+
         int panelX = this.width / 2 - 190;
         int panelY = 24;
         int listW = 245;
@@ -191,10 +192,10 @@ public class HarvestConfigScreen extends Screen {
         int toolsX = panelX + listW + 10;
         int toolsW = 125;
 
-        graphics.fill(panelX, panelY, panelX + listW, panelY + listH, 0xCC161920);
+        graphics.fill(panelX, panelY, panelX + listW, panelY + listH, 0xE6161920);
         graphics.renderOutline(panelX, panelY, listW, listH, 0xFF8E9BAE);
 
-        graphics.fill(toolsX - 4, panelY, toolsX + toolsW + 4, panelY + listH, 0xCC161920);
+        graphics.fill(toolsX - 4, panelY, toolsX + toolsW + 4, panelY + listH, 0xE6161920);
         graphics.renderOutline(toolsX - 4, panelY, toolsW + 8, listH, 0xFF8E9BAE);
 
         int listTop = panelY + 30;
@@ -207,7 +208,7 @@ public class HarvestConfigScreen extends Screen {
             int y = listTop + i * rowH;
             boolean enabled = !cfg.disabledBlocks.contains(id);
 
-            graphics.fill(panelX + 6, y, panelX + listW - 6, y + rowH - 2, 0x552A303C);
+            graphics.fill(panelX + 6, y, panelX + listW - 6, y + rowH - 2, 0x882A303C);
             graphics.drawString(this.font, id, panelX + 10, y + 3, 0xFFFFFF, false);
             graphics.drawString(this.font, enabled ? "Enabled" : "Disabled", panelX + 10, y + 12, enabled ? 0x55FF55 : 0xFF5555, false);
 
@@ -216,7 +217,9 @@ public class HarvestConfigScreen extends Screen {
             graphics.fill(dotX, dotY, dotX + 8, dotY + 8, enabled ? 0xFF3399FF : 0xFFFFFFFF);
         }
 
-        super.render(graphics, mouseX, mouseY, partialTick);
+        for (Renderable renderable : this.renderables) {
+            renderable.render(graphics, mouseX, mouseY, partialTick);
+        }
 
         if (!lastMessage.isEmpty()) {
             graphics.drawString(this.font, lastMessage, panelX, panelY + listH + 6, 0xAEE6FF, false);
