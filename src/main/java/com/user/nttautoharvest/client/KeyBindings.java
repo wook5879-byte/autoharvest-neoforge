@@ -1,7 +1,6 @@
 package com.user.nttautoharvest.client;
 
 import com.mojang.blaze3d.platform.InputConstants;
-import com.user.nttautoharvest.config.ConfigManager;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
@@ -44,8 +43,7 @@ public final class KeyBindings {
             return;
         }
         while (TOGGLE_HARVEST.consumeClick()) {
-            HarvestController ctrl = HarvestController.getInstance();
-            ctrl.toggleEnabled(mc);
+            HarvestController.getInstance().toggleEnabled(mc);
         }
         while (OPEN_GUI.consumeClick()) {
             if (mc.screen == null) {
