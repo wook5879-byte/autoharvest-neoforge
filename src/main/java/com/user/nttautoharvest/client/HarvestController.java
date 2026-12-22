@@ -2,6 +2,7 @@ package com.user.nttautoharvest.client;
 
 import com.user.nttautoharvest.config.ConfigManager;
 import com.user.nttautoharvest.config.HarvestConfig;
+import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -11,6 +12,7 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.HashMap;
@@ -99,7 +101,6 @@ public final class HarvestController {
         }
         wasEnabled = true;
 
-        // 설정 GUI나 채팅/인벤토리 등 다른 Screen이 열린 동안은 자동 조작을 멈추고 전환 1회만 해제
         if (mc.screen != null) {
             if (!wasBlockedByScreen) {
                 releaseAllMovementAndActionKeys(mc);
@@ -146,24 +147,49 @@ public final class HarvestController {
             case IDLE -> {
                 // 비활성화 구간은 위에서 처리
             }
-            case ROAMING -> tickRoam(mc, player, cfg);
+            case ROAMING -> tickRoam(mc, player, level, cfg);
             case APPROACHING -> tickApproach(mc, player, cfg);
             case SPAMMING_LEFT -> tickSpamLeft(mc, player, cfg);
         }
     }
 
-    private void tickRoam(Minecraft mc, Player player, HarvestConfig cfg) {
+    private void tickRoam(Minecraft mc, Player player, Level level, HarvestConfig cfg) {
         releaseHarvestKeys(mc);
         if (roamTarget == null || roamTicks <= 0 || player.blockPosition().distSqr(roamTarget) < 4.0) {
-            double angle = player.getRandom().nextDouble() * Math.PI * 2.0;
-            double dist = 4.0 + player.getRandom().nextDouble() * Math.max(2.0, cfg.roamRadius - 4.0);
-            int tx = Mth.floor(player.getX() + Math.cos(angle) * dist);
-            int tz = Mth.floor(player.getZ() + Math.sin(angle) * dist);
-            roamTarget = new BlockPos(tx, player.blockPosition().getY(), tz);
+            roamTarget = pickSafeRoamTarget(player, level, cfg);
             roamTicks = 100;
         }
         roamTicks--;
         steerToward(mc, player, Vec3.atCenterOf(roamTarget));
+    }
+
+    private BlockPos pickSafeRoamTarget(Player player, Level level, HarvestConfig cfg) {
+        BlockPos origin = player.blockPosition();
+        for (int attempt = 0; attempt < 12; attempt++) {
+            double angle = player.getRandom().nextDouble() * Math.PI * 2.0;
+            double dist = 4.0 + player.getRandom().nextDouble() * Math.max(2.0, cfg.roamRadius - 4.0);
+            int tx = Mth.floor(player.getX() + Math.cos(angle) * dist);
+            int tz = Mth.floor(player.getZ() + Math.sin(angle) * dist);
+            BlockPos candidate = new BlockPos(tx, origin.getY(), tz);
+
+            if (cfg.avoidWater && isWaterColumn(level, candidate, cfg.waterLookDownBlocks)) {
+                continue;
+            }
+            return candidate;
+        }
+        return origin;
+    }
+
+    private boolean isWaterColumn(Level level, BlockPos pos, int downBlocks) {
+        if (WaterAvoidance.isWaterAt(level, pos) || WaterAvoidance.isWaterAt(level, pos.above())) {
+            return true;
+        }
+        for (int d = 1; d <= downBlocks; d++) {
+            if (WaterAvoidance.isWaterAt(level, pos.below(d))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void tickApproach(Minecraft mc, Player player, HarvestConfig cfg) {
@@ -195,10 +221,6 @@ public final class HarvestController {
         mc.options.keyJump.setDown(false);
         mc.options.keyUse.setDown(false);
 
-        if (currentTarget != null) {
-            lookAt(player, Vec3.atCenterOf(currentTarget));
-        }
-
         spamTicks++;
         if (spamCooldown <= 0) {
             spamCooldown = cfg.clickIntervalTicks;
@@ -219,19 +241,27 @@ public final class HarvestController {
     }
 
     private void pulseRightClick(Minecraft mc, Player player) {
-        if (pulseCooldown > 0 || mc.gameMode == null) return;
+        if (pulseCooldown > 0 || mc.gameMode == null || mc.level == null || currentTarget == null) return;
         pulseCooldown = ConfigManager.get().rightClickPulseCooldownTicks;
+
+        Vec3 center = Vec3.atCenterOf(currentTarget);
+        BlockHitResult hit = new BlockHitResult(center, Direction.UP, currentTarget, false);
+
         mc.options.keyUse.setDown(true);
-        mc.gameMode.useItem(player, InteractionHand.MAIN_HAND);
+        mc.gameMode.useItemOn(player, InteractionHand.MAIN_HAND, hit);
         mc.options.keyUse.setDown(false);
     }
 
     private void pulseLeftClick(Minecraft mc) {
+        if (mc.player == null) return;
+
+        KeyMapping.click(mc.options.keyAttack.getKey());
         mc.options.keyAttack.setDown(true);
+        mc.startAttack();
+
         if (mc.gameMode != null && currentTarget != null) {
             mc.gameMode.continueDestroyBlock(currentTarget, Direction.UP);
         }
-        mc.options.keyAttack.setDown(false);
     }
 
     private void retreatFromWater(Minecraft mc, Player player) {
@@ -256,24 +286,7 @@ public final class HarvestController {
     }
 
     private void lookAt(Player player, Vec3 target) {
-        Vec3 eye = player.getEyePosition(1.0f);
-        double dx = target.x - eye.x;
-        double dy = target.y - eye.y;
-        double dz = target.z - eye.z;
-        double horiz = Math.sqrt(dx * dx + dz * dz);
-
-        float targetYaw = (float) (Mth.atan2(dz, dx) * (180.0 / Math.PI)) - 90.0f;
-        float targetPitch = (float) (-(Mth.atan2(dy, horiz) * (180.0 / Math.PI)));
-
-        player.setYRot(rotLerp(player.getYRot(), targetYaw, 24.0f));
-        player.setXRot(rotLerp(player.getXRot(), targetPitch, 24.0f));
-    }
-
-    private float rotLerp(float current, float target, float maxStep) {
-        float diff = Mth.wrapDegrees(target - current);
-        if (diff > maxStep) diff = maxStep;
-        if (diff < -maxStep) diff = -maxStep;
-        return current + diff;
+        // 자동 시점 회전 비활성화(화면 흔들림 및 탑승물 시점 충돌 방지)
     }
 
     public boolean isSkipped(BlockPos pos) {
