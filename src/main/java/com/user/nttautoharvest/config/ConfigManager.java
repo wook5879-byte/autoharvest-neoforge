@@ -9,6 +9,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 
 public final class ConfigManager {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
@@ -54,15 +55,15 @@ public final class ConfigManager {
     }
 
     private static void sanitize() {
-        if (config.prefixes == null) config.prefixes = new java.util.ArrayList<>();
-        if (config.exactBlocks == null) config.exactBlocks = new java.util.ArrayList<>();
-        if (config.disabledBlocks == null) config.disabledBlocks = new java.util.ArrayList<>();
-        if (config.holdKeyMode == null) config.holdKeyMode = HarvestConfig.HoldKeyMode.JUMP;
+        if (config.prefixes == null) config.prefixes = new ArrayList<>();
+        if (config.exactBlocks == null) config.exactBlocks = new ArrayList<>();
+        if (config.disabledBlocks == null) config.disabledBlocks = new ArrayList<>();
         config.scanRadius = Math.max(4, Math.min(48, config.scanRadius));
         config.roamRadius = Math.max(4, Math.min(32, config.roamRadius));
         config.approachDistance = Math.max(1.2, Math.min(5.0, config.approachDistance));
-        config.rightClickPulseCooldownTicks = Math.max(2, Math.min(40, config.rightClickPulseCooldownTicks));
-        config.maxHoldTicks = Math.max(20, Math.min(1200, config.maxHoldTicks));
+        config.rightClickPulseCooldownTicks = Math.max(3, Math.min(40, config.rightClickPulseCooldownTicks));
+        config.clickIntervalTicks = Math.max(1, Math.min(20, config.clickIntervalTicks));
+        config.maxHarvestTicks = Math.max(20, Math.min(1200, config.maxHarvestTicks));
         config.skipCooldownTicks = Math.max(10, Math.min(1200, config.skipCooldownTicks));
         config.waterLookAheadBlocks = Math.max(1, Math.min(6, config.waterLookAheadBlocks));
         config.waterLookDownBlocks = Math.max(1, Math.min(5, config.waterLookDownBlocks));
