@@ -4,6 +4,7 @@ import com.user.nttautoharvest.config.ConfigManager;
 import com.user.nttautoharvest.config.HarvestConfig;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
@@ -22,8 +23,7 @@ public final class HarvestController {
         IDLE,
         ROAMING,
         APPROACHING,
-        OPENING_GUI,
-        HOLDING
+        SPAMMING_LEFT
     }
 
     private State state = State.IDLE;
@@ -31,9 +31,11 @@ public final class HarvestController {
     private BlockPos roamTarget;
     private int roamTicks = 0;
     private int pulseCooldown = 0;
-    private int holdTicks = 0;
-    private boolean gaugeHoldActive = false;
+    private int spamCooldown = 0;
+    private int spamTicks = 0;
     private boolean wasConnected = false;
+    private boolean wasEnabled = false;
+    private boolean wasBlockedByScreen = false;
 
     private final Map<BlockPos, Integer> skippedNodes = new HashMap<>();
 
@@ -42,18 +44,6 @@ public final class HarvestController {
 
     public static HarvestController getInstance() {
         return INSTANCE;
-    }
-
-    public boolean isEnabled() {
-        return ConfigManager.get().enabled;
-    }
-
-    public boolean isHarvestingSessionActive() {
-        return state == State.OPENING_GUI || state == State.HOLDING;
-    }
-
-    public int getCurrentHoldTicks() {
-        return holdTicks;
     }
 
     public void toggleEnabled(Minecraft mc) {
@@ -71,27 +61,11 @@ public final class HarvestController {
                 mc.player.displayClientMessage(Component.literal("[NTT AutoHarvest] 비활성화"), true);
             }
         } else {
+            wasEnabled = true;
             state = State.ROAMING;
             if (mc.player != null) {
                 mc.player.displayClientMessage(Component.literal("[NTT AutoHarvest] 활성화"), true);
             }
-        }
-    }
-
-    public void reportGaugeHoldState(Minecraft mc, boolean down) {
-        this.gaugeHoldActive = down;
-        if (down && state == State.OPENING_GUI) {
-            state = State.HOLDING;
-        }
-    }
-
-    public void onGaugeScreenClosed(Minecraft mc) {
-        releaseHarvestKeys(mc);
-        gaugeHoldActive = false;
-        holdTicks = 0;
-        if (state == State.OPENING_GUI || state == State.HOLDING) {
-            currentTarget = null;
-            state = ConfigManager.get().enabled ? State.ROAMING : State.IDLE;
         }
     }
 
@@ -113,18 +87,33 @@ public final class HarvestController {
 
         HarvestConfig cfg = ConfigManager.get();
         if (!cfg.enabled) {
-            releaseAllMovementAndActionKeys(mc);
+            if (wasEnabled) {
+                releaseAllMovementAndActionKeys(mc);
+                wasEnabled = false;
+            }
+            currentTarget = null;
+            roamTarget = null;
+            spamTicks = 0;
             state = State.IDLE;
             return;
         }
+        wasEnabled = true;
 
-        if (mc.screen != null && !(mc.screen instanceof HarvestGaugeScreen)) {
-            releaseAllMovementAndActionKeys(mc);
+        // 설정 GUI나 채팅/인벤토리 등 다른 Screen이 열린 동안은 자동 조작을 멈추고 전환 1회만 해제
+        if (mc.screen != null) {
+            if (!wasBlockedByScreen) {
+                releaseAllMovementAndActionKeys(mc);
+                wasBlockedByScreen = true;
+            }
             return;
         }
+        wasBlockedByScreen = false;
 
         if (pulseCooldown > 0) {
             pulseCooldown--;
+        }
+        if (spamCooldown > 0) {
+            spamCooldown--;
         }
 
         if (WaterAvoidance.isPlayerOrMountInWater(player) || WaterAvoidance.isWaterAheadOrUnderfoot(player)) {
@@ -133,6 +122,7 @@ public final class HarvestController {
                 skippedNodes.put(currentTarget.immutable(), cfg.skipCooldownTicks);
                 currentTarget = null;
             }
+            spamTicks = 0;
             retreatFromWater(mc, player);
             state = State.ROAMING;
             return;
@@ -142,28 +132,23 @@ public final class HarvestController {
             if (!NodeScanner.isTargetBlock(level.getBlockState(currentTarget)) || isSkipped(currentTarget)) {
                 releaseHarvestKeys(mc);
                 currentTarget = null;
-                holdTicks = 0;
+                spamTicks = 0;
                 state = State.ROAMING;
-                if (mc.screen instanceof HarvestGaugeScreen) {
-                    mc.setScreen(null);
-                }
             }
         }
 
         if (currentTarget == null) {
             currentTarget = NodeScanner.findNearestNode(mc, this);
-            if (currentTarget != null) {
-                state = State.APPROACHING;
-            } else {
-                state = State.ROAMING;
-            }
+            state = currentTarget != null ? State.APPROACHING : State.ROAMING;
         }
 
         switch (state) {
-            case IDLE -> releaseAllMovementAndActionKeys(mc);
+            case IDLE -> {
+                // 비활성화 구간은 위에서 처리
+            }
             case ROAMING -> tickRoam(mc, player, cfg);
             case APPROACHING -> tickApproach(mc, player, cfg);
-            case OPENING_GUI, HOLDING -> tickHarvestSession(mc, player, cfg);
+            case SPAMMING_LEFT -> tickSpamLeft(mc, player, cfg);
         }
     }
 
@@ -194,46 +179,42 @@ public final class HarvestController {
         if (dist <= cfg.approachDistance) {
             mc.options.keyUp.setDown(false);
             pulseRightClick(mc, player);
-            holdTicks = 0;
-            state = State.OPENING_GUI;
-            if (!(mc.screen instanceof HarvestGaugeScreen)) {
-                mc.setScreen(new HarvestGaugeScreen());
-            }
+            spamTicks = 0;
+            spamCooldown = 0;
+            state = State.SPAMMING_LEFT;
         } else {
             steerToward(mc, player, center);
         }
     }
 
-    private void tickHarvestSession(Minecraft mc, Player player, HarvestConfig cfg) {
+    private void tickSpamLeft(Minecraft mc, Player player, HarvestConfig cfg) {
         mc.options.keyUp.setDown(false);
+        mc.options.keyDown.setDown(false);
         mc.options.keyLeft.setDown(false);
         mc.options.keyRight.setDown(false);
-        mc.options.keyDown.setDown(false);
+        mc.options.keyJump.setDown(false);
+        mc.options.keyUse.setDown(false);
 
         if (currentTarget != null) {
             lookAt(player, Vec3.atCenterOf(currentTarget));
         }
 
-        if (!(mc.screen instanceof HarvestGaugeScreen)) {
-            mc.setScreen(new HarvestGaugeScreen());
+        spamTicks++;
+        if (spamCooldown <= 0) {
+            spamCooldown = cfg.clickIntervalTicks;
+            pulseLeftClick(mc);
+        } else {
+            mc.options.keyAttack.setDown(false);
         }
 
-        if (gaugeHoldActive) {
-            holdTicks++;
-            applyHoldKey(mc, cfg, true);
-            if (holdTicks >= cfg.maxHoldTicks) {
-                releaseHarvestKeys(mc);
-                if (currentTarget != null) {
-                    skippedNodes.put(currentTarget.immutable(), cfg.skipCooldownTicks);
-                    currentTarget = null;
-                }
-                holdTicks = 0;
-                gaugeHoldActive = false;
-                state = State.ROAMING;
-                mc.setScreen(null);
+        if (spamTicks >= cfg.maxHarvestTicks) {
+            releaseHarvestKeys(mc);
+            if (currentTarget != null) {
+                skippedNodes.put(currentTarget.immutable(), cfg.skipCooldownTicks);
+                currentTarget = null;
             }
-        } else {
-            applyHoldKey(mc, cfg, false);
+            spamTicks = 0;
+            state = State.ROAMING;
         }
     }
 
@@ -245,14 +226,12 @@ public final class HarvestController {
         mc.options.keyUse.setDown(false);
     }
 
-    private void applyHoldKey(Minecraft mc, HarvestConfig cfg, boolean down) {
-        if (cfg.holdKeyMode == HarvestConfig.HoldKeyMode.ATTACK) {
-            mc.options.keyAttack.setDown(down);
-            mc.options.keyJump.setDown(false);
-        } else {
-            mc.options.keyJump.setDown(down);
-            mc.options.keyAttack.setDown(false);
+    private void pulseLeftClick(Minecraft mc) {
+        mc.options.keyAttack.setDown(true);
+        if (mc.gameMode != null && currentTarget != null) {
+            mc.gameMode.continueDestroyBlock(currentTarget, Direction.UP);
         }
+        mc.options.keyAttack.setDown(false);
     }
 
     private void retreatFromWater(Minecraft mc, Player player) {
@@ -324,8 +303,9 @@ public final class HarvestController {
 
     public void emergencyRelease(Minecraft mc) {
         releaseAllMovementAndActionKeys(mc);
-        gaugeHoldActive = false;
-        holdTicks = 0;
+        wasEnabled = false;
+        wasBlockedByScreen = false;
+        spamTicks = 0;
         currentTarget = null;
         roamTarget = null;
         state = State.IDLE;
