@@ -13,17 +13,12 @@ public class HarvestConfig {
     public List<String> exactBlocks = new ArrayList<>();
     public List<String> disabledBlocks = new ArrayList<>();
 
-    public HoldKeyMode holdKeyMode = HoldKeyMode.JUMP;
-    public int rightClickPulseCooldownTicks = 6;
-    public int maxHoldTicks = 200;
-    public int skipCooldownTicks = 100;
+    public int rightClickPulseCooldownTicks = 8;
+    public int clickIntervalTicks = 2;
+    public int maxHarvestTicks = 260;
+    public int skipCooldownTicks = 120;
 
     public boolean avoidWater = true;
     public int waterLookAheadBlocks = 3;
     public int waterLookDownBlocks = 2;
-
-    public enum HoldKeyMode {
-        JUMP,
-        ATTACK
-    }
 }
