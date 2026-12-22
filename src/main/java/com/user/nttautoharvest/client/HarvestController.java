@@ -4,6 +4,7 @@ import com.user.nttautoharvest.config.ConfigManager;
 import com.user.nttautoharvest.config.HarvestConfig;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
@@ -248,7 +249,11 @@ public final class HarvestController {
         BlockHitResult hit = new BlockHitResult(center, Direction.UP, currentTarget, false);
 
         mc.options.keyUse.setDown(true);
-        mc.gameMode.useItemOn(player, InteractionHand.MAIN_HAND, hit);
+        if (player instanceof LocalPlayer localPlayer) {
+            mc.gameMode.useItemOn(localPlayer, InteractionHand.MAIN_HAND, hit);
+        } else {
+            mc.gameMode.useItem(player, InteractionHand.MAIN_HAND);
+        }
         mc.options.keyUse.setDown(false);
     }
 
@@ -256,71 +261,4 @@ public final class HarvestController {
         if (mc.player == null) return;
 
         KeyMapping.click(mc.options.keyAttack.getKey());
-        mc.options.keyAttack.setDown(true);
-        mc.startAttack();
-
-        if (mc.gameMode != null && currentTarget != null) {
-            mc.gameMode.continueDestroyBlock(currentTarget, Direction.UP);
-        }
-    }
-
-    private void retreatFromWater(Minecraft mc, Player player) {
-        mc.options.keyUp.setDown(false);
-        mc.options.keyDown.setDown(true);
-        mc.options.keyJump.setDown(true);
-        Entity vehicle = player.getVehicle();
-        if (vehicle != null) {
-            vehicle.setDeltaMovement(vehicle.getDeltaMovement().add(0, 0.04, 0));
-        }
-        roamTarget = null;
-        roamTicks = 0;
-    }
-
-    private void steerToward(Minecraft mc, Player player, Vec3 target) {
-        lookAt(player, target);
-        mc.options.keyDown.setDown(false);
-        mc.options.keyUp.setDown(true);
-
-        boolean blockedHoriz = player.horizontalCollision;
-        mc.options.keyJump.setDown(blockedHoriz);
-    }
-
-    private void lookAt(Player player, Vec3 target) {
-        // 자동 시점 회전 비활성화(화면 흔들림 및 탑승물 시점 충돌 방지)
-    }
-
-    public boolean isSkipped(BlockPos pos) {
-        return skippedNodes.containsKey(pos);
-    }
-
-    private void tickSkippedMap() {
-        skippedNodes.replaceAll((pos, ticks) -> ticks - 1);
-        skippedNodes.entrySet().removeIf(entry -> entry.getValue() <= 0);
-    }
-
-    private void releaseHarvestKeys(Minecraft mc) {
-        mc.options.keyUse.setDown(false);
-        mc.options.keyAttack.setDown(false);
-        mc.options.keyJump.setDown(false);
-    }
-
-    private void releaseAllMovementAndActionKeys(Minecraft mc) {
-        mc.options.keyUp.setDown(false);
-        mc.options.keyDown.setDown(false);
-        mc.options.keyLeft.setDown(false);
-        mc.options.keyRight.setDown(false);
-        mc.options.keyJump.setDown(false);
-        mc.options.keyAttack.setDown(false);
-        mc.options.keyUse.setDown(false);
-    }
-
-    public void emergencyRelease(Minecraft mc) {
-        releaseAllMovementAndActionKeys(mc);
-        wasEnabled = false;
-        wasBlockedByScreen = false;
-        spamTicks = 0;
-        currentTarget = null;
-        roamTarget = null;
-        state = State.IDLE;
-    }
-}
+        mc.options.keyAttack.
