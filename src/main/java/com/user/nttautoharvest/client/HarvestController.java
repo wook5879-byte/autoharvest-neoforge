@@ -6,6 +6,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
@@ -193,7 +194,7 @@ public final class HarvestController {
 
         if (dist <= cfg.approachDistance) {
             mc.options.keyUp.setDown(false);
-            pulseRightClick(mc);
+            pulseRightClick(mc, player);
             holdTicks = 0;
             state = State.OPENING_GUI;
             if (!(mc.screen instanceof HarvestGaugeScreen)) {
@@ -237,11 +238,11 @@ public final class HarvestController {
         }
     }
 
-    private void pulseRightClick(Minecraft mc) {
-        if (pulseCooldown > 0) return;
+    private void pulseRightClick(Minecraft mc, Player player) {
+        if (pulseCooldown > 0 || mc.gameMode == null) return;
         pulseCooldown = ConfigManager.get().rightClickPulseCooldownTicks;
         mc.options.keyUse.setDown(true);
-        mc.startUseItem();
+        mc.gameMode.useItem(player, InteractionHand.MAIN_HAND);
         mc.options.keyUse.setDown(false);
     }
 
