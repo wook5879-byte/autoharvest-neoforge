@@ -29,14 +29,18 @@ public final class HarvestController {
         SPAMMING_LEFT
     }
 
-    private static final double STILL_THRESHOLD_SQ = 0.04 * 0.04;
-    private static final int STILL_TICKS_REQUIRED = 3;
+    private static final double STILL_THRESHOLD_SQ = 0.05 * 0.05;
+    private static final float YAW_DEADZONE_DEG = 6.0f;
+    private static final float MAX_YAW_STEP_DEG = 16.0f;
+    private static final int TARGET_LOCK_TICKS = 30;
+    private static final int ROAM_LOCK_TICKS = 50;
 
     private State state = State.IDLE;
     private BlockPos currentTarget;
     private BlockPos roamTarget;
     private Vec3 lastPos = null;
     private int stillTicks = 0;
+    private int targetLockTicks = 0;
     private int roamTicks = 0;
     private int pulseCooldown = 0;
     private int spamCooldown = 0;
@@ -73,6 +77,8 @@ public final class HarvestController {
         } else {
             wasEnabled = true;
             state = State.ROAMING;
+            targetLockTicks = 0;
+            roamTicks = 0;
             if (mc.player != null) {
                 lastPos = getMover(mc.player).position();
                 mc.player.displayClientMessage(Component.literal("[NTT AutoHarvest] 활성화 (탑승 유지)"), true);
@@ -107,6 +113,7 @@ public final class HarvestController {
             roamTarget = null;
             spamTicks = 0;
             stillTicks = 0;
+            targetLockTicks = 0;
             attackDownTicks = 0;
             retreatTicks = 0;
             state = State.IDLE;
@@ -126,6 +133,7 @@ public final class HarvestController {
 
         if (pulseCooldown > 0) pulseCooldown--;
         if (spamCooldown > 0) spamCooldown--;
+        if (targetLockTicks > 0) targetLockTicks--;
 
         updateStillTicks(player);
 
@@ -135,6 +143,7 @@ public final class HarvestController {
                 skippedNodes.put(currentTarget.immutable(), cfg.skipCooldownTicks);
                 currentTarget = null;
             }
+            targetLockTicks = 0;
             spamTicks = 0;
             attackDownTicks = 0;
             retreatFromWater(mc, player, level, cfg);
@@ -146,14 +155,23 @@ public final class HarvestController {
             if (!NodeScanner.isTargetBlock(level.getBlockState(currentTarget)) || isSkipped(currentTarget)) {
                 releaseHarvestKeys(mc);
                 currentTarget = null;
+                targetLockTicks = 0;
                 spamTicks = 0;
                 attackDownTicks = 0;
                 state = State.ROAMING;
             }
         }
 
-        if (currentTarget == null && state != State.SPAMMING_LEFT) {
-            currentTarget = NodeScanner.findNearestNode(mc, this);
+        if (state != State.SPAMMING_LEFT) {
+            if (currentTarget == null || targetLockTicks <= 0) {
+                BlockPos found = NodeScanner.findNearestNode(mc, this);
+                if (found != null && !found.equals(currentTarget)) {
+                    currentTarget = found;
+                    targetLockTicks = TARGET_LOCK_TICKS;
+                } else if (found == null) {
+                    currentTarget = null;
+                }
+            }
             state = currentTarget != null ? State.APPROACHING : State.ROAMING;
         }
 
@@ -188,7 +206,7 @@ public final class HarvestController {
         releaseHarvestKeys(mc);
         if (roamTarget == null || roamTicks <= 0 || getMover(player).blockPosition().distSqr(roamTarget) < 4.0) {
             roamTarget = pickSafeRoamTarget(player, level, cfg);
-            roamTicks = 100;
+            roamTicks = Math.max(ROAM_LOCK_TICKS, 100);
         }
         roamTicks--;
         steerToward(mc, player, Vec3.atCenterOf(roamTarget));
@@ -198,7 +216,7 @@ public final class HarvestController {
         BlockPos origin = getMover(player).blockPosition();
         for (int attempt = 0; attempt < 16; attempt++) {
             double angle = player.getRandom().nextDouble() * Math.PI * 2.0;
-            double dist = 4.0 + player.getRandom().nextDouble() * Math.max(2.0, cfg.roamRadius - 4.0);
+            double dist = 5.0 + player.getRandom().nextDouble() * Math.max(3.0, cfg.roamRadius - 5.0);
             int tx = Mth.floor(origin.getX() + Math.cos(angle) * dist);
             int tz = Mth.floor(origin.getZ() + Math.sin(angle) * dist);
             BlockPos candidate = new BlockPos(tx, origin.getY(), tz);
@@ -254,12 +272,6 @@ public final class HarvestController {
 
         spamTicks++;
 
-        // 정지 상태가 확인되면 좌클릭 연타, 아직 움직이고 있으면 대기
-        if (stillTicks < STILL_TICKS_REQUIRED) {
-            mc.options.keyAttack.setDown(false);
-            return;
-        }
-
         if (attackDownTicks > 0) {
             attackDownTicks--;
             mc.options.keyAttack.setDown(true);
@@ -276,6 +288,7 @@ public final class HarvestController {
                 skippedNodes.put(currentTarget.immutable(), cfg.skipCooldownTicks);
                 currentTarget = null;
             }
+            targetLockTicks = 0;
             spamTicks = 0;
             attackDownTicks = 0;
             state = State.ROAMING;
@@ -298,17 +311,21 @@ public final class HarvestController {
     }
 
     private void pulseLeftClick(Minecraft mc, Player player) {
-        attackDownTicks = 1;
+        attackDownTicks = 2;
         mc.options.keyAttack.setDown(true);
         KeyMapping.click(mc.options.keyAttack.getKey());
         player.swing(InteractionHand.MAIN_HAND);
+
+        if (mc.gameMode != null && currentTarget != null) {
+            mc.gameMode.continueDestroyBlock(currentTarget, Direction.UP);
+        }
     }
 
     private void retreatFromWater(Minecraft mc, Player player, Level level, HarvestConfig cfg) {
         if (retreatTicks <= 0) {
-            retreatTicks = 20;
+            retreatTicks = 24;
             roamTarget = pickSafeRoamTarget(player, level, cfg);
-            roamTicks = 80;
+            roamTicks = Math.max(ROAM_LOCK_TICKS, 90);
         }
         retreatTicks--;
 
@@ -324,7 +341,7 @@ public final class HarvestController {
     }
 
     private void steerToward(Minecraft mc, Player player, Vec3 target) {
-        lookYawOnly(player, target);
+        lookYawWithDeadzone(player, target);
         mc.options.keyDown.setDown(false);
         mc.options.keyUp.setDown(true);
 
@@ -332,7 +349,7 @@ public final class HarvestController {
         mc.options.keyJump.setDown(mover.horizontalCollision);
     }
 
-    private void lookYawOnly(Player player, Vec3 target) {
+    private void lookYawWithDeadzone(Player player, Vec3 target) {
         Entity mover = getMover(player);
         Vec3 pos = mover.position();
         double dx = target.x - pos.x;
@@ -340,7 +357,12 @@ public final class HarvestController {
         if (dx * dx + dz * dz < 1.0e-4) return;
 
         float targetYaw = (float) (Mth.atan2(dz, dx) * (180.0 / Math.PI)) - 90.0f;
-        float nextYaw = rotLerp(player.getYRot(), targetYaw, 10.0f);
+        float diff = Mth.wrapDegrees(targetYaw - player.getYRot());
+        if (Math.abs(diff) <= YAW_DEADZONE_DEG) {
+            return;
+        }
+
+        float nextYaw = rotLerp(player.getYRot(), targetYaw, MAX_YAW_STEP_DEG);
         player.setYRot(nextYaw);
         mover.setYRot(nextYaw);
     }
@@ -383,6 +405,7 @@ public final class HarvestController {
         wasBlockedByScreen = false;
         spamTicks = 0;
         stillTicks = 0;
+        targetLockTicks = 0;
         attackDownTicks = 0;
         retreatTicks = 0;
         currentTarget = null;
