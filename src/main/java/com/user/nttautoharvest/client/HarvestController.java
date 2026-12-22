@@ -13,7 +13,6 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.HashMap;
-import java.util.Iterator;
 import java.util.Map;
 
 public final class HarvestController {
@@ -303,16 +302,8 @@ public final class HarvestController {
     }
 
     private void tickSkippedMap() {
-        Iterator> it = skippedNodes.entrySet().iterator();
-        while (it.hasNext()) {
-            Map.Entry<BlockPos, Integer> entry = it.next();
-            int next = entry.getValue() - 1;
-            if (next <= 0) {
-                it.remove();
-            } else {
-                entry.setValue(next);
-            }
-        }
+        skippedNodes.replaceAll((pos, ticks) -> ticks - 1);
+        skippedNodes.entrySet().removeIf(entry -> entry.getValue() <= 0);
     }
 
     private void releaseHarvestKeys(Minecraft mc) {
